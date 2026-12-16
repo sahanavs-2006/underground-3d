@@ -28,6 +28,7 @@ interface UndergroundSceneProps {
   depthCutoffM?: number;
   excavation?: ExcavationBox | null;
   hasConflicts?: boolean;
+  onPlaceExcavation?: (x: number, y: number) => void;
 }
 
 // Procedural asphalt texture for realistic road surface
@@ -105,8 +106,15 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
   xrayMode = false,
   depthCutoffM = 4.0,
   excavation,
-  hasConflicts
+  hasConflicts,
+  onPlaceExcavation
 }) => {
+  const onPlaceExcavationRef = useRef(onPlaceExcavation);
+  onPlaceExcavationRef.current = onPlaceExcavation;
+  const utilitiesRef = useRef(utilities);
+  utilitiesRef.current = utilities;
+  const onSelectUtilityRef = useRef(onSelectUtility);
+  onSelectUtilityRef.current = onSelectUtility;
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -143,23 +151,50 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
     cameraRef.current.lookAt(target);
   };
 
-  // Switch camera view presets smoothly
+  // Compute active utilities bounding center & span so every location frames properly
+  const getUtilitiesBounds = () => {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    utilities.forEach(u => {
+      (u.path_3d || []).forEach(p => {
+        if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minZ) minZ = p.y;
+          if (p.y > maxZ) maxZ = p.y;
+        }
+      });
+    });
+    if (!Number.isFinite(minX)) return { cx: 0, cz: 0, span: 40 };
+    return {
+      cx: 0.5 * (minX + maxX),
+      cz: 0.5 * (minZ + maxZ),
+      span: Math.max(maxX - minX, maxZ - minZ, 24)
+    };
+  };
+
+  // Switch camera view presets smoothly & frame current location's pipes
   useEffect(() => {
+    const isCustom = utilities.some(u => u.corridor_id === 'blr-custom-route');
+    const { cx, cz, span } = getUtilitiesBounds();
+    // The custom route can span more than 100m. Leave enough perspective
+    // frustum around it so its ends are not clipped on wide or narrow canvases.
+    const fitR = isCustom ? Math.max(32, Math.min(120, span * 0.72)) : 34;
+
     if (viewPreset === '3d') {
-      cameraAngleRef.current = { theta: 0.68, phi: 0.96, radius: 34 };
-      cameraTargetRef.current.set(0, -1.5, 0);
+      cameraAngleRef.current = { theta: 0.58, phi: 1.05, radius: fitR };
+      cameraTargetRef.current.set(isCustom ? cx : 0, isCustom ? -2.8 : -1.5, isCustom ? cz : 0);
     } else if (viewPreset === 'top') {
-      cameraAngleRef.current = { theta: 0.0, phi: 0.05, radius: 42 };
-      cameraTargetRef.current.set(0, -1.5, 0);
+      cameraAngleRef.current = { theta: 0.0, phi: 0.04, radius: isCustom ? fitR * 1.25 : 42 };
+      cameraTargetRef.current.set(isCustom ? cx : 0, -1.5, isCustom ? cz : 0);
     } else if (viewPreset === 'cross') {
-      cameraAngleRef.current = { theta: Math.PI / 2, phi: 1.35, radius: 28 };
-      cameraTargetRef.current.set(0, -1.8, 0);
+      cameraAngleRef.current = { theta: Math.PI / 2, phi: 1.38, radius: isCustom ? fitR * 0.85 : 28 };
+      cameraTargetRef.current.set(isCustom ? cx : 0, isCustom ? -2.4 : -1.8, isCustom ? cz : 0);
     } else if (viewPreset === 'side') {
-      cameraAngleRef.current = { theta: 0.0, phi: 1.45, radius: 32 };
-      cameraTargetRef.current.set(0, -1.8, 0);
+      cameraAngleRef.current = { theta: 0.0, phi: 1.46, radius: isCustom ? fitR * 0.95 : 32 };
+      cameraTargetRef.current.set(isCustom ? cx : 0, isCustom ? -2.4 : -1.8, isCustom ? cz : 0);
     }
     updateCameraPosition();
-  }, [viewPreset]);
+  }, [viewPreset, utilities]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -169,7 +204,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
     const scene = new THREE.Scene();
     sceneRef.current = scene;
     scene.background = new THREE.Color(0x0b1220);
-    scene.fog = new THREE.FogExp2(0x0b1220, 0.0085);
+    scene.fog = new THREE.FogExp2(0x0b1220, 0.0022);
 
     // 2. Camera setup
     const camera = new THREE.PerspectiveCamera(
@@ -183,7 +218,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
 
     // 3. Renderer with ACES Filmic tone mapping & soft shadow maps
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setSize(Math.max(container.clientWidth, 1), Math.max(container.clientHeight, 1));
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -494,15 +529,22 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
     // Resize Handler
     const handleResize = () => {
       if (!container || !camera || !renderer) return;
-      camera.aspect = container.clientWidth / container.clientHeight;
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setSize(width, height);
     };
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(container);
     window.addEventListener('resize', handleResize);
 
     // Orbit Interaction
+    let dragMoved = false;
     const onMouseDown = (e: MouseEvent) => {
       isDraggingRef.current = true;
+      dragMoved = false;
       previousMousePositionRef.current = { x: e.clientX, y: e.clientY };
     };
 
@@ -528,7 +570,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
         const intersects = raycaster.intersectObjects(meshes, false);
         if (intersects.length > 0) {
           const uId = intersects[0].object.userData.utilityId;
-          const found = utilities.find(u => u.id === uId);
+          const found = utilitiesRef.current.find(u => u.id === uId);
           if (found) {
             setHoveredUtil(found);
             setTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
@@ -542,6 +584,9 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
 
       const deltaX = e.clientX - previousMousePositionRef.current.x;
       const deltaY = e.clientY - previousMousePositionRef.current.y;
+      if (Math.abs(deltaX) > 2 || Math.abs(deltaY) > 2) {
+        dragMoved = true;
+      }
 
       cameraAngleRef.current.theta += deltaX * 0.007;
       cameraAngleRef.current.phi = Math.max(
@@ -567,6 +612,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
     };
 
     const onClick = (e: MouseEvent) => {
+      if (dragMoved) return;
       const rect = container.getBoundingClientRect();
       const mouse = new THREE.Vector2(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -574,6 +620,18 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       );
       const raycaster = new THREE.Raycaster();
       raycaster.setFromCamera(mouse, camera);
+
+      if (onPlaceExcavationRef.current) {
+        const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const hitPt = new THREE.Vector3();
+        if (raycaster.ray.intersectPlane(groundPlane, hitPt)) {
+          onPlaceExcavationRef.current(
+            Number(Math.max(-60, Math.min(60, hitPt.x)).toFixed(1)),
+            Number(Math.max(-60, Math.min(60, hitPt.z)).toFixed(1))
+          );
+          return;
+        }
+      }
 
       const meshes: THREE.Object3D[] = [];
       utilityMeshesRef.current.forEach(group => {
@@ -587,8 +645,8 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       const intersects = raycaster.intersectObjects(meshes, false);
       if (intersects.length > 0) {
         const uId = intersects[0].object.userData.utilityId;
-        const found = utilities.find(u => u.id === uId);
-        if (found) onSelectUtility(found);
+        const found = utilitiesRef.current.find(u => u.id === uId);
+        if (found) onSelectUtilityRef.current(found);
       }
     };
 
@@ -600,6 +658,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
 
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      resizeObserver.disconnect();
       window.removeEventListener('resize', handleResize);
       container.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mousemove', onMouseMove);
@@ -676,28 +735,203 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       const wideGroup = new THREE.Group();
       wideGroup.name = 'wide-route-strata';
 
-      // Translucent surface plane (0m) + 140m metric grid
-      const surfGeo = new THREE.PlaneGeometry(140, 140);
-      const surfMat = new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        roughness: 0.85,
-        transparent: true,
-        opacity: xrayMode ? 0.08 : 0.32,
-        depthWrite: false,
-        side: THREE.DoubleSide
+      // Build a dynamic curved road ribbon following the actual pipeline corridor
+      const rawPts: Array<{ x: number; z: number }> = [];
+      activeUtilities.forEach(u => {
+        (u.path_3d || []).forEach(p => {
+          if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
+            rawPts.push({ x: p.x, z: p.y });
+          }
+        });
       });
-      const surf = new THREE.Mesh(surfGeo, surfMat);
-      surf.rotation.x = -Math.PI / 2;
-      surf.position.y = 0.05;
-      wideGroup.add(surf);
 
-      const gridTop = new THREE.GridHelper(140, 28, 0x3b82f6, 0x1e293b);
-      gridTop.position.y = 0.06;
-      if (gridTop.material instanceof THREE.Material) {
-        gridTop.material.transparent = true;
-        gridTop.material.opacity = 0.35;
+      if (rawPts.length >= 2) {
+        // Compute 2D principal axis (dominant direction) to bin points cleanly along the road
+        let mx = 0, mz = 0;
+        rawPts.forEach(p => { mx += p.x; mz += p.z; });
+        mx /= rawPts.length;
+        mz /= rawPts.length;
+
+        let cxx = 0, czz = 0, cxz = 0;
+        rawPts.forEach(p => {
+          const dx = p.x - mx;
+          const dz = p.z - mz;
+          cxx += dx * dx;
+          czz += dz * dz;
+          cxz += dx * dz;
+        });
+        const theta = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+        const vx = Math.cos(theta);
+        const vz = Math.sin(theta);
+
+        let tMin = Infinity, tMax = -Infinity;
+        const projected = rawPts.map(p => {
+          const t = (p.x - mx) * vx + (p.z - mz) * vz;
+          if (t < tMin) tMin = t;
+          if (t > tMax) tMax = t;
+          return { ...p, t };
+        });
+
+        const numBins = 14;
+        const span = Math.max(tMax - tMin, 1);
+        const bins: Array<{ sx: number; sz: number; n: number }> = Array.from(
+          { length: numBins },
+          () => ({ sx: 0, sz: 0, n: 0 })
+        );
+        projected.forEach(p => {
+          const idx = Math.min(numBins - 1, Math.max(0, Math.floor(((p.t - tMin) / span) * numBins)));
+          bins[idx].sx += p.x;
+          bins[idx].sz += p.z;
+          bins[idx].n += 1;
+        });
+
+        let centerPts: THREE.Vector3[] = [];
+        bins.forEach(b => {
+          if (b.n > 0) {
+            const pt = new THREE.Vector3(b.sx / b.n, 0, b.sz / b.n);
+            // Enforce minimum 3m spacing so consecutive points never fold or twist
+            if (centerPts.length === 0 || pt.distanceTo(centerPts[centerPts.length - 1]) >= 3) {
+              centerPts.push(pt);
+            }
+          }
+        });
+
+        // Apply 3 passes of smoothing to eliminate sharp kinks from side branches
+        for (let pass = 0; pass < 3 && centerPts.length >= 3; pass++) {
+          const smoothed = [centerPts[0].clone()];
+          for (let i = 1; i < centerPts.length - 1; i++) {
+            smoothed.push(
+              new THREE.Vector3(
+                0.25 * centerPts[i - 1].x + 0.5 * centerPts[i].x + 0.25 * centerPts[i + 1].x,
+                0,
+                0.25 * centerPts[i - 1].z + 0.5 * centerPts[i].z + 0.25 * centerPts[i + 1].z
+              )
+            );
+          }
+          smoothed.push(centerPts[centerPts.length - 1].clone());
+          centerPts = smoothed;
+        }
+
+        // Fallback straight road spine if all pipes are tightly clustered in one spot
+        if (centerPts.length < 2) {
+          centerPts = [
+            new THREE.Vector3(mx - vx * 16, 0, mz - vz * 16),
+            new THREE.Vector3(mx + vx * 16, 0, mz + vz * 16)
+          ];
+        }
+
+        // Extend slightly past both ends so the road covers the full pipe ends
+        if (centerPts.length >= 2) {
+          const startDir = new THREE.Vector3().subVectors(centerPts[0], centerPts[1]).normalize();
+          const endDir = new THREE.Vector3().subVectors(centerPts[centerPts.length - 1], centerPts[centerPts.length - 2]).normalize();
+          centerPts[0] = centerPts[0].clone().addScaledVector(startDir, 8);
+          centerPts[centerPts.length - 1] = centerPts[centerPts.length - 1].clone().addScaledVector(endDir, 8);
+
+          const roadCurve = new THREE.CatmullRomCurve3(centerPts, false, 'centripetal', 0.5);
+          const segs = 96;
+          const sampled = roadCurve.getSpacedPoints(segs);
+
+          const buildRibbonGeo = (width: number, lateralOffset: number, yPos: number, uScale: number) => {
+            const positions: number[] = [];
+            const normals: number[] = [];
+            const uvs: number[] = [];
+            const indices: number[] = [];
+
+            for (let i = 0; i <= segs; i++) {
+              const p = sampled[i];
+              const tangent = roadCurve.getTangent(i / segs).setY(0);
+              if (tangent.lengthSq() < 1e-6) {
+                tangent.set(vx, 0, vz);
+              }
+              tangent.normalize();
+              const side = new THREE.Vector3(-tangent.z, 0, tangent.x);
+              const c = p.clone().addScaledVector(side, lateralOffset);
+              const left = c.clone().addScaledVector(side, width / 2);
+              const right = c.clone().addScaledVector(side, -width / 2);
+
+              positions.push(left.x, yPos, left.z, right.x, yPos, right.z);
+              normals.push(0, 1, 0, 0, 1, 0);
+              uvs.push((i / segs) * uScale, 0, (i / segs) * uScale, 1);
+
+              if (i < segs) {
+                const base = i * 2;
+                indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+              }
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+            geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+            geo.setIndex(indices);
+            return geo;
+          };
+
+          const roadTex = createAsphaltTexture();
+          roadTex.wrapS = THREE.RepeatWrapping;
+          roadTex.wrapT = THREE.RepeatWrapping;
+          roadTex.repeat.set(8, 2);
+
+          const roadMat = new THREE.MeshStandardMaterial({
+            map: roadTex,
+            color: 0xe2e8f0,
+            emissive: new THREE.Color(0x1e293b),
+            emissiveIntensity: 0.35,
+            roughness: 0.78,
+            metalness: 0.1,
+            transparent: true,
+            opacity: xrayMode ? 0.22 : 0.62,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          wideGroup.add(new THREE.Mesh(buildRibbonGeo(15, 0, 0.0, 8), roadMat));
+
+          // Faint cutaway horizons keep the utilities grounded in a visible
+          // soil profile without obscuring the pipe geometry.
+          [
+            { y: -0.65, color: 0xc08457 },
+            { y: -2.15, color: 0x9a5b38 },
+            { y: -4.55, color: 0x64748b }
+          ].forEach(({ y, color }) => {
+            const horizon = new THREE.Mesh(
+              buildRibbonGeo(28, 0, y, 8),
+              new THREE.MeshBasicMaterial({
+                color,
+                transparent: true,
+                opacity: 0.1,
+                depthWrite: false,
+                side: THREE.DoubleSide
+              })
+            );
+            horizon.renderOrder = -1;
+            wideGroup.add(horizon);
+          });
+
+          // Concrete curbs / sidewalks on both sides
+          const curbMat = new THREE.MeshStandardMaterial({
+            color: 0xcbd5e1,
+            emissive: new THREE.Color(0x334155),
+            emissiveIntensity: 0.25,
+            roughness: 0.85,
+            transparent: true,
+            opacity: xrayMode ? 0.15 : 0.90,
+            side: THREE.DoubleSide,
+            depthWrite: !xrayMode
+          });
+          wideGroup.add(new THREE.Mesh(buildRibbonGeo(1.6, 8.3, 0.03, 1), curbMat));
+          wideGroup.add(new THREE.Mesh(buildRibbonGeo(1.6, -8.3, 0.03, 1), curbMat));
+
+          // Double yellow centerline markings
+          const lineMat = new THREE.MeshBasicMaterial({
+            color: 0xfacc15,
+            transparent: true,
+            opacity: xrayMode ? 0.30 : 0.95,
+            side: THREE.DoubleSide
+          });
+          wideGroup.add(new THREE.Mesh(buildRibbonGeo(0.14, -0.18, 0.04, 1), lineMat));
+          wideGroup.add(new THREE.Mesh(buildRibbonGeo(0.14, 0.18, 0.04, 1), lineMat));
+        }
       }
-      wideGroup.add(gridTop);
 
       // Deep bedrock reference plane (-9.5m)
       const baseGrid = new THREE.GridHelper(140, 28, 0x0ea5e9, 0x0f172a);
@@ -711,7 +945,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       // Subtle cutaway rim box
       const boxEdge = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(140, 9.6, 140)),
-        new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.55 })
+        new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.45 })
       );
       boxEdge.position.y = -4.75;
       wideGroup.add(boxEdge);
@@ -719,12 +953,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       scene.add(wideGroup);
     }
 
-    // Auto-fit camera for wide city-route corridors at dramatic 3D perspective angle
-    if (isCustomRoute && cameraAngleRef.current.radius < 50) {
-      cameraAngleRef.current = { theta: 0.48, phi: 1.08, radius: 58 };
-      cameraTargetRef.current.set(0, -3.5, 0);
-      updateCameraPosition();
-    }
+    // Keep active camera preset when re-rendering utilities
 
     activeUtilities.forEach((util, utilIdx) => {
       const uGroup = new THREE.Group();
@@ -736,18 +965,37 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       if (path && path.length >= 2) {
         const points = path.map(p => new THREE.Vector3(p.x, p.z * depthExaggeration, p.y));
         const curve = new THREE.CatmullRomCurve3(points);
+        // Slightly exaggerate pipe thickness in the overview so small mains
+        // remain visible at corridor scale. The inspector retains true diameters.
         const radius = denseMode
-          ? Math.max(0.22, Math.min(0.36, (util.diameter_mm / 1000.0) * 0.65))
-          : Math.max((util.diameter_mm / 1000.0) / 2.0, 0.09);
+          ? Math.max(0.28, Math.min(0.46, (util.diameter_mm / 1000.0) * 0.75))
+          : Math.max((util.diameter_mm / 1000.0) * 0.72, 0.15);
+
+        if (util.geometry_type === 'Point') {
+          const marker = new THREE.Mesh(
+            new THREE.SphereGeometry(Math.max(radius, 0.28), 16, 12),
+            new THREE.MeshStandardMaterial({
+              color: isSelected ? 0xf8fafc : catMeta.threeColor,
+              emissive: catMeta.threeColor,
+              emissiveIntensity: isSelected ? 0.75 : 0.48
+            })
+          );
+          marker.position.copy(points[0]);
+          marker.userData = { utilityId: util.id };
+          uGroup.add(marker);
+          scene.add(uGroup);
+          utilityMeshesRef.current.set(util.id, uGroup);
+          return;
+        }
 
         // --- 1. Primary PBR Solid Pipe Tube ---
         const pipeGeo = new THREE.TubeGeometry(curve, tubeSegs, radius, radSegs, false);
         const pipeMat = new THREE.MeshStandardMaterial({
           color: isSelected ? 0xf8fafc : catMeta.threeColor,
-          roughness: util.category === 'drainage' ? 0.55 : 0.22,
-          metalness: util.category === 'water' || util.category === 'gas' ? 0.62 : 0.28,
+          roughness: util.category === 'drainage' ? 0.48 : 0.3,
+          metalness: util.category === 'water' || util.category === 'gas' ? 0.38 : 0.18,
           emissive: isSelected ? 0x3b82f6 : catMeta.threeColor,
-          emissiveIntensity: isSelected ? 0.55 : 0.28
+          emissiveIntensity: isSelected ? 0.78 : 0.55
         });
         const pipeMesh = new THREE.Mesh(pipeGeo, pipeMat);
         pipeMesh.castShadow = !denseMode;
@@ -841,47 +1089,12 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
           }
 
           // --- 7. Vertical Concrete Manhole Chambers for Drainage / Sewer Mains ---
-          if (util.category === 'drainage') {
-            points.forEach((pt, idx) => {
-              if (idx === 0 || idx === Math.floor(points.length / 2) || idx === points.length - 1) {
-                const shaftHeight = Math.abs(pt.y);
-                const shaftGeo = new THREE.CylinderGeometry(0.52, 0.62, shaftHeight, 20);
-                const shaftMat = new THREE.MeshStandardMaterial({
-                  color: 0x64748b,
-                  roughness: 0.85,
-                  metalness: 0.1,
-                  transparent: true,
-                  opacity: 0.88
-                });
-                const shaft = new THREE.Mesh(shaftGeo, shaftMat);
-                shaft.position.set(pt.x, pt.y / 2.0, pt.z);
-                shaft.castShadow = true;
-                uGroup.add(shaft);
-              }
-            });
-          }
-        }
-
-        // --- 7b. Periodic Vertical Manhole Drop Shafts in Dense City-Route Mode ---
-        if (denseMode && util.category === 'drainage' && utilIdx % 16 === 0) {
-          const midPt = curve.getPointAt(0.5);
-          const shaftH = Math.abs(midPt.y);
-          const shaftGeo = new THREE.CylinderGeometry(0.32, 0.38, shaftH, 12);
-          const shaftMat = new THREE.MeshStandardMaterial({
-            color: 0x94a3b8,
-            roughness: 0.75,
-            metalness: 0.2,
-            transparent: true,
-            opacity: 0.72
-          });
-          const shaft = new THREE.Mesh(shaftGeo, shaftMat);
-          shaft.position.set(midPt.x, midPt.y / 2.0, midPt.z);
-          uGroup.add(shaft);
         }
 
         // --- 8. Smooth 95% Volumetric Gaussian Uncertainty Envelope ---
-        // In dense mode (>35 pipes), only show the uncertainty envelope on the selected pipe to avoid visual fog
-        if (showUncertaintyEnvelopes && (!denseMode || isSelected)) {
+        // Show the full envelopes only for small selections; corridor overviews
+        // keep a single selected envelope to avoid turning the scene into a cage.
+        if (showUncertaintyEnvelopes && (activeUtilities.length <= 12 || isSelected)) {
           const uncRadius = Math.max(radius + 0.14, radius + (util.horizontal_uncertainty_m * 1.15));
 
           const envGeo = new THREE.TubeGeometry(curve, denseMode ? 8 : 48, uncRadius, denseMode ? 8 : 20, false);
@@ -897,23 +1110,6 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
           envMesh.userData = { utilityId: util.id };
           uGroup.add(envMesh);
 
-          if (!denseMode || isSelected) {
-            for (let rIdx = 1; rIdx < 6; rIdx++) {
-              const t = rIdx / 6;
-              const pos = curve.getPointAt(t);
-              const tangent = curve.getTangentAt(t);
-              const ringGeo = new THREE.TorusGeometry(uncRadius, 0.015, 8, 28);
-              const ringMat = new THREE.MeshBasicMaterial({
-                color: catMeta.threeColor,
-                transparent: true,
-                opacity: 0.45
-              });
-              const ring = new THREE.Mesh(ringGeo, ringMat);
-              ring.position.copy(pos);
-              ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
-              uGroup.add(ring);
-            }
-          }
         }
       }
 
@@ -984,9 +1180,10 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       const excGroup = new THREE.Group();
       excGroup.name = 'excavation-prism';
 
+      const isCustomRoute = utilities.some(u => u.corridor_id === 'blr-custom-route');
       const trenchL = excavation.length_m;
       const trenchW = excavation.width_m;
-      const trenchD = excavation.depth_m;
+      const trenchD = excavation.depth_m * (isCustomRoute ? 3.0 : 1.0);
 
       const trenchGeo = new THREE.BoxGeometry(trenchL, trenchD, trenchW);
       const trenchMat = new THREE.MeshStandardMaterial({
@@ -1027,12 +1224,12 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
 
       // --- Stepped Excavation Risk Heatmap Zones (Panel 4 Style) ---
       const heatmapRings = [
-        { scale: 1.15, color: 0xef4444, opacity: 0.36, y: 0.04 },
-        { scale: 1.55, color: 0xf97316, opacity: 0.24, y: 0.032 },
-        { scale: 2.05, color: 0xfacc15, opacity: 0.16, y: 0.024 },
-        { scale: 2.60, color: 0x22c55e, opacity: 0.10, y: 0.016 }
+        { scale: 1.15, color: 0xef4444, opacity: 0.36, y: 0.09 },
+        { scale: 1.55, color: 0xf97316, opacity: 0.24, y: 0.08 },
+        { scale: 2.05, color: 0xfacc15, opacity: 0.16, y: 0.07 },
+        { scale: 2.60, color: 0x22c55e, opacity: 0.12, y: 0.06 }
       ];
-      heatmapRings.forEach(ring => {
+      heatmapRings.forEach((ring, idx) => {
         const hGeo = new THREE.PlaneGeometry(trenchL * ring.scale, trenchW * ring.scale);
         const hMat = new THREE.MeshBasicMaterial({
           color: ring.color,
@@ -1044,12 +1241,13 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
         const hMesh = new THREE.Mesh(hGeo, hMat);
         hMesh.rotation.x = -Math.PI / 2;
         hMesh.position.set(excavation.center_x, ring.y, excavation.center_y);
+        hMesh.renderOrder = 10 + idx;
         excGroup.add(hMesh);
       });
 
       scene.add(excGroup);
     }
-  }, [excavation, hasConflicts]);
+  }, [excavation, hasConflicts, utilities]);
 
   return (
     <div className="relative w-full h-full bg-[#0b1220] select-none overflow-hidden">
@@ -1086,7 +1284,7 @@ export const UndergroundScene: React.FC<UndergroundSceneProps> = ({
       )}
 
       {/* Geological Strata Legend */}
-      <div className="absolute bottom-3 left-3 bg-slate-900/85 backdrop-blur-sm border border-slate-700/80 rounded-lg px-3.5 py-2 text-[11px] font-mono text-slate-300 shadow-md flex items-center gap-4 pointer-events-none">
+      <div className="absolute bottom-3 left-3 hidden lg:flex bg-slate-900/85 backdrop-blur-sm border border-slate-700/80 rounded-lg px-3.5 py-2 text-[11px] font-mono text-slate-300 shadow-md items-center gap-4 pointer-events-none">
         <div className="flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-xs bg-slate-700 border border-slate-500"></span>
           <span>Asphalt (0.0m)</span>

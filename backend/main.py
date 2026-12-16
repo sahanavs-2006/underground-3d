@@ -114,6 +114,17 @@ def get_dashboard_stats():
 
     conn.close()
 
+    try:
+        from route_corridor_2d import get_blr_dashboard_summary
+        blr_summary = get_blr_dashboard_summary()
+        if blr_summary.get("total_utilities", 0) > 0:
+            total_utilities = blr_summary["total_utilities"]
+            cat_dist = blr_summary["category_distribution"]
+            asce_dist = blr_summary["asce_ql_distribution"]
+            conf_dist = blr_summary["confidence_distribution"]
+    except Exception as exc:
+        print(f"BLR summary fallback to SQLite: {exc}")
+
     return {
         "total_utilities": total_utilities,
         "total_datasets": total_datasets,

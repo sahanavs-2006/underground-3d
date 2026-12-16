@@ -47,16 +47,16 @@ export interface RouteMapState {
 
 export const DEFAULT_ROUTE_MAP_STATE: RouteMapState = {
   fromQuery: 'RV College of Engineering (RVCE), Mysore Road',
-  toQuery: 'Majestic / Kempegowda Bus Station',
+  toQuery: 'RR Nagar Gate (Rajarajeshwari Nagar Arch), Mysore Road',
   fromPlace: {
     name: 'RV College of Engineering (RVCE)',
     lat: 12.9238,
     lon: 77.4988
   },
   toPlace: {
-    name: 'Majestic / Kempegowda Bus Station',
-    lat: 12.9767,
-    lon: 77.5713
+    name: 'RR Nagar Gate (Rajarajeshwari Nagar Arch)',
+    lat: 12.9360,
+    lon: 77.5188
   },
   routeResult: null
 };
@@ -107,6 +107,38 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const resolvePlaceName = async (lat: number, lon: number, target: 'from' | 'to') => {
+    const tempLabel = 'Resolving Bengaluru location...';
+    if (target === 'from') {
+      setFromPlace({ name: tempLabel, lat, lon });
+      setFromQuery(tempLabel);
+      setFromSuggestions([]);
+    } else {
+      setToPlace({ name: tempLabel, lat, lon });
+      setToQuery(tempLabel);
+      setToSuggestions([]);
+    }
+
+    let resolvedName = `Bengaluru (${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E)`;
+    try {
+      const res = await fetch(`/api/blr/reverse-geocode?lat=${lat}&lon=${lon}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.name) resolvedName = data.name;
+      }
+    } catch {
+      // keep fallback
+    }
+
+    if (target === 'from') {
+      setFromPlace({ name: resolvedName, lat, lon });
+      setFromQuery(resolvedName);
+    } else {
+      setToPlace({ name: resolvedName, lat, lon });
+      setToQuery(resolvedName);
+    }
+  };
+
   useEffect(() => {
     pickModeRef.current = pickMode;
   }, [pickMode]);
@@ -151,7 +183,9 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
     });
 
     osmLayer.addTo(map);
-    setTimeout(() => map.invalidateSize(), 250);
+    const t1 = setTimeout(() => map.invalidateSize(), 100);
+    const t2 = setTimeout(() => map.invalidateSize(), 350);
+    const t3 = setTimeout(() => map.invalidateSize(), 800);
 
     viewportLayerRef.current = L.layerGroup().addTo(map);
     routePipesLayerRef.current = L.layerGroup().addTo(map);
@@ -163,16 +197,11 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
       const mode = pickModeRef.current;
       if (!mode) return;
       const { lat, lng } = e.latlng;
-      const label = `Selected (${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E)`;
       if (mode === 'from') {
-        setFromPlace({ name: label, lat, lon: lng });
-        setFromQuery(label);
-        setFromSuggestions([]);
+        resolvePlaceName(lat, lng, 'from');
         setPickMode('to');
       } else {
-        setToPlace({ name: label, lat, lon: lng });
-        setToQuery(label);
-        setToSuggestions([]);
+        resolvePlaceName(lat, lng, 'to');
         setPickMode('from');
       }
     });
@@ -195,8 +224,19 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
           const data = await res.json();
           viewportLayerRef.current.clearLayers();
           (data.features || []).forEach((f: any) => {
-            const coords = f.geometry.coordinates.map((c: [number, number]) => [c[1], c[0]]);
             const col = UTIL_COLORS[f.properties.utility] || '#64748b';
+            if (f.geometry.type === 'Point') {
+              const [lon, lat] = f.geometry.coordinates;
+              L.circleMarker([lat, lon], {
+                radius: 3.5,
+                color: col,
+                weight: 1.5,
+                fillColor: col,
+                fillOpacity: 0.7
+              }).addTo(viewportLayerRef.current);
+              return;
+            }
+            const coords = f.geometry.coordinates.map((c: [number, number]) => [c[1], c[0]]);
             L.polyline(coords, {
               color: col,
               weight: 2,
@@ -212,6 +252,9 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
     mapInstanceRef.current = map;
 
     return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
       map.remove();
       mapInstanceRef.current = null;
     };
@@ -241,9 +284,7 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
         .addTo(group);
       mFrom.on('dragend', (ev: any) => {
         const pos = ev.target.getLatLng();
-        const label = `Dragged (${pos.lat.toFixed(4)}°N, ${pos.lng.toFixed(4)}°E)`;
-        setFromPlace({ name: label, lat: pos.lat, lon: pos.lng });
-        setFromQuery(label);
+        resolvePlaceName(pos.lat, pos.lng, 'from');
       });
     }
 
@@ -256,9 +297,7 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
         .addTo(group);
       mTo.on('dragend', (ev: any) => {
         const pos = ev.target.getLatLng();
-        const label = `Dragged (${pos.lat.toFixed(4)}°N, ${pos.lng.toFixed(4)}°E)`;
-        setToPlace({ name: label, lat: pos.lat, lon: pos.lng });
-        setToQuery(label);
+        resolvePlaceName(pos.lat, pos.lng, 'to');
       });
     }
   }, [fromPlace, toPlace]);
@@ -340,7 +379,7 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
       }
 
       const data = await res.json();
-      const winKm = data.window_center ? ` • 3D Window @ ${(data.window_center.s_m / 1000).toFixed(2)} km` : '';
+      const winKm = data.window_center ? ` • Median Asset @ ${(data.window_center.s_m / 1000).toFixed(2)} km` : '';
       setRouteResult({
         route_length_m: data.route_length_m,
         total_pipes_found: data.total_pipes_found,
@@ -390,16 +429,26 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
     }
 
     (geojson?.features || []).forEach((f: any) => {
-      const coords = f.geometry.coordinates.map((c: [number, number]) => [c[1], c[0]]);
       const col = UTIL_COLORS[f.properties.utility] || '#64748b';
-      L.polyline(coords, { color: col, weight: 3, opacity: 0.9 })
-        .bindPopup(
-          `<div style="font-size:12px;">
+      const popup = `<div style="font-size:12px;">
             <strong>${f.properties.utility.toUpperCase()} #${f.properties.id}</strong><br/>
             Diameter: ${f.properties.diameter} mm<br/>
             Cover Depth: ${f.properties.depth_mu} ± ${f.properties.depth_sigma} m
-          </div>`
-        )
+          </div>`;
+      if (f.geometry.type === 'Point') {
+        const [lon, lat] = f.geometry.coordinates;
+        L.circleMarker([lat, lon], {
+          radius: 5,
+          color: col,
+          weight: 2,
+          fillColor: col,
+          fillOpacity: 0.9
+        }).bindPopup(popup).addTo(routePipesLayerRef.current);
+        return;
+      }
+      const coords = f.geometry.coordinates.map((c: [number, number]) => [c[1], c[0]]);
+      L.polyline(coords, { color: col, weight: 3, opacity: 0.9 })
+        .bindPopup(popup)
         .addTo(routePipesLayerRef.current);
     });
 
@@ -412,17 +461,18 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
         fillOpacity: 0.28
       })
         .bindTooltip(
-          `3D Cutaway Focus Window (${(window_center.s_m / 1000).toFixed(2)} km along route • ${utilities_3d?.length || 0} pipes in 3D)`,
+          `Median asset position (${(window_center.s_m / 1000).toFixed(2)} km along route • ${utilities_3d?.length || 0} assets in 3D)`,
           { permanent: false }
         )
         .addTo(routeLayerRef.current);
     }
 
+    map.invalidateSize();
     map.fitBounds(mainLine.getBounds(), { padding: [50, 50] });
   }, [routeResult]);
 
   return (
-    <div className="relative h-[calc(100vh-64px)] w-full bg-slate-100 overflow-hidden">
+    <div className="relative h-[calc(100vh-96px)] w-full bg-slate-100 overflow-hidden">
       {/* Full-Canvas 2D Leaflet OpenStreetMap (Bengaluru Only) */}
       <div className={`w-full h-full z-0 ${pickMode ? 'cursor-crosshair' : ''}`}>
         <div ref={mapContainerRef} className="w-full h-full" />
@@ -466,6 +516,14 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
               <Crosshair className="w-3.5 h-3.5" />
             </button>
           </div>
+          {fromPlace && (
+            <div className="mt-1 px-2.5 py-0.5 text-[10px] font-mono text-slate-500 flex items-center justify-between">
+              <span>From Coordinates:</span>
+              <span className="text-slate-700 font-semibold">
+                {fromPlace.lat.toFixed(5)}°N, {fromPlace.lon.toFixed(5)}°E
+              </span>
+            </div>
+          )}
           {fromSuggestions.length > 0 && (
             <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-44 overflow-y-auto z-50">
               {fromSuggestions.map((s, idx) => (
@@ -550,6 +608,14 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
               <Crosshair className="w-3.5 h-3.5" />
             </button>
           </div>
+          {toPlace && (
+            <div className="mt-1 px-2.5 py-0.5 text-[10px] font-mono text-slate-500 flex items-center justify-between">
+              <span>To Coordinates:</span>
+              <span className="text-slate-700 font-semibold">
+                {toPlace.lat.toFixed(5)}°N, {toPlace.lon.toFixed(5)}°E
+              </span>
+            </div>
+          )}
           {toSuggestions.length > 0 && (
             <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-44 overflow-y-auto z-50">
               {toSuggestions.map((s, idx) => (
@@ -609,6 +675,11 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
               </span>
             </div>
 
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-500">Underground assets found:</span>
+              <span className="font-mono font-semibold text-slate-900">{routeResult.total_pipes_found}</span>
+            </div>
+
             <div className="grid grid-cols-4 gap-1.5 text-center">
               <div className="p-1.5 rounded bg-sky-50 border border-sky-200">
                 <Droplet className="w-3.5 h-3.5 text-sky-600 mx-auto" />
@@ -639,7 +710,7 @@ export const Page2BengaluruRouteMap: React.FC<Page2BengaluruRouteMapProps> = ({
               className="w-full py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
             >
               <Box className="w-4 h-4 text-blue-400" />
-              <span>View Underground 3D of This Route</span>
+              <span>View {routeResult.utilities_3d.length} Underground Assets in 3D</span>
             </button>
           </div>
         )}

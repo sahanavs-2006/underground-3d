@@ -12,26 +12,68 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { fetchModelBenchmarks } from '../../services/api';
+import { SimulationResponse, UtilityRecord } from '../../types/infrastructure';
 
 interface Page7AIRiskPredictionProps {
+  simulationResult: SimulationResponse | null;
+  trenchPurpose: string;
+  utilities: UtilityRecord[];
+  activeRouteLabel: string;
   onNavigateToRecommendations: () => void;
   onNavigateToExperiments: () => void;
 }
 
 export const Page7AIRiskPrediction: React.FC<Page7AIRiskPredictionProps> = ({
+  simulationResult,
+  trenchPurpose,
+  utilities,
+  activeRouteLabel,
   onNavigateToRecommendations,
   onNavigateToExperiments,
 }) => {
   const [benchmarks, setBenchmarks] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
-  // Single scenario risk calculator state
-  const [calcCategory, setCalcCategory] = useState('electrical');
-  const [calcDist, setCalcDist] = useState(0.8);
-  const [calcExcDepth, setCalcExcDepth] = useState(1.8);
-  const [calcUtilDepth, setCalcUtilDepth] = useState(1.2);
-  const [calcHorizUnc, setCalcHorizUnc] = useState(0.85);
-  const [calcConf, setCalcConf] = useState(0.65);
+  const topConflict = simulationResult?.conflicts?.[0] || null;
+  const fallbackUtil = utilities.find((u) => u.category === 'gas' || u.category === 'electrical') || utilities[0] || null;
+
+  // Single scenario risk calculator state (auto-synced with Page 6 simulation or active route)
+  const [calcCategory, setCalcCategory] = useState<string>(topConflict?.category || fallbackUtil?.category || 'electrical');
+  const [calcDist, setCalcDist] = useState<number>(topConflict?.nominal_distance_m ?? 0.8);
+  const [calcExcDepth, setCalcExcDepth] = useState<number>(simulationResult?.excavation_parameters?.depth_m ?? 2.0);
+  const [calcUtilDepth, setCalcUtilDepth] = useState<number>(topConflict?.nominal_depth_m ?? fallbackUtil?.nominal_depth_m ?? 1.2);
+  const [calcHorizUnc, setCalcHorizUnc] = useState<number>(topConflict?.uncertainty_margin_m ?? fallbackUtil?.uncertainty_envelope?.horizontal_uncertainty_m ?? 0.85);
+  const [calcConf, setCalcConf] = useState<number>(topConflict?.confidence_score ?? fallbackUtil?.confidence_score ?? 0.65);
+  const [activePipeCode, setActivePipeCode] = useState<string>(topConflict?.utility_code || fallbackUtil?.utility_code || 'Scenario');
+
+  useEffect(() => {
+    if (topConflict) {
+      setCalcCategory(topConflict.category);
+      setCalcDist(topConflict.nominal_distance_m);
+      setCalcExcDepth(simulationResult?.excavation_parameters?.depth_m ?? 2.0);
+      setCalcUtilDepth(topConflict.nominal_depth_m);
+      setCalcHorizUnc(Number(Math.min(1.5, topConflict.uncertainty_margin_m).toFixed(2)));
+      setCalcConf(topConflict.confidence_score);
+      setActivePipeCode(topConflict.utility_code);
+    } else if (fallbackUtil) {
+      setCalcCategory(fallbackUtil.category);
+      setCalcDist(0.6);
+      setCalcExcDepth(2.0);
+      setCalcUtilDepth(fallbackUtil.nominal_depth_m);
+      setCalcHorizUnc(
+        Number(
+          Math.min(
+            1.5,
+            fallbackUtil.uncertainty_envelope?.horizontal_uncertainty_m ??
+              (fallbackUtil as any).horizontal_uncertainty_m ??
+              0.85
+          ).toFixed(2)
+        )
+      );
+      setCalcConf(fallbackUtil.confidence_score);
+      setActivePipeCode(fallbackUtil.utility_code);
+    }
+  }, [simulationResult, utilities]);
 
   useEffect(() => {
     fetchModelBenchmarks()
@@ -49,7 +91,7 @@ export const Page7AIRiskPrediction: React.FC<Page7AIRiskPredictionProps> = ({
   const riskClass = boundedRisk >= 60 ? 'HIGH' : boundedRisk >= 35 ? 'MEDIUM' : 'LOW';
 
   return (
-    <div className="p-8 max-w-[1720px] mx-auto space-y-8 bg-[#f8fafc] text-slate-800 min-h-[calc(100vh-68px)]">
+    <div className="p-8 max-w-[1720px] mx-auto space-y-8 bg-[#f8fafc] text-slate-800 min-h-[calc(100vh-96px)]">
       {/* Title Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
@@ -62,7 +104,7 @@ export const Page7AIRiskPrediction: React.FC<Page7AIRiskPredictionProps> = ({
             </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Section 11: Machine learning classifiers trained on calibrated urban infrastructure failure physics with full feature attribution.
+            Machine learning classifiers trained on calibrated urban infrastructure failure physics with feature attribution.
           </p>
         </div>
 
@@ -73,6 +115,97 @@ export const Page7AIRiskPrediction: React.FC<Page7AIRiskPredictionProps> = ({
           <span>View Decision Support Directives</span>
           <ArrowRight className="w-4 h-4" />
         </button>
+      </div>
+
+      {/* Live Excavation -> AI Risk Connection Banner */}
+      <div className="bg-white rounded-2xl p-5 border border-indigo-200 shadow-sm space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+              Live Route &amp; Excavation Risk Feed ({activeRouteLabel})
+            </div>
+            <p className="text-xs text-slate-600 mt-0.5">
+              {simulationResult
+                ? `Synced from Excavation Simulator (${trenchPurpose}: ${simulationResult.excavation_parameters.length_m}m × ${simulationResult.excavation_parameters.width_m}m × ${simulationResult.excavation_parameters.depth_m}m) — Overall Risk: ${simulationResult.overall_risk_score}/100 (${simulationResult.overall_risk_class}), ${simulationResult.critical_conflicts_count} critical/high conflicts.`
+                : `Loaded ${utilities.length} live Bengaluru utilities. Run the 3D Excavation Simulator (Page 6) to evaluate a specific trench, or click a utility below to score it in the AI Risk Calculator (Active: ${activePipeCode}).`}
+            </p>
+          </div>
+          {simulationResult && (
+            <span
+              className={`px-3 py-1 rounded-full text-xs font-bold shrink-0 ${
+                simulationResult.overall_risk_score >= 65
+                  ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                  : simulationResult.overall_risk_score >= 35
+                  ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                  : 'bg-emerald-100 text-emerald-700 border border-emerald-200'
+              }`}
+            >
+              Trench AI Score: {simulationResult.overall_risk_score}/100
+            </span>
+          )}
+        </div>
+
+        {simulationResult && simulationResult.conflicts.length > 0 ? (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {simulationResult.conflicts.slice(0, 6).map((c) => (
+              <button
+                key={c.utility_id}
+                onClick={() => {
+                  setCalcCategory(c.category);
+                  setCalcDist(c.nominal_distance_m);
+                  setCalcExcDepth(simulationResult.excavation_parameters.depth_m);
+                  setCalcUtilDepth(c.nominal_depth_m);
+                  setCalcHorizUnc(Number(Math.min(1.5, c.uncertainty_margin_m).toFixed(2)));
+                  setCalcConf(c.confidence_score);
+                  setActivePipeCode(c.utility_code);
+                }}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                  activePipeCode === c.utility_code
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                {c.utility_code} ({c.category}) • {c.nominal_distance_m}m • Risk {c.ai_risk_assessment?.risk_score ?? '--'}
+              </button>
+            ))}
+          </div>
+        ) : utilities.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {[...utilities]
+              .sort((a, b) => b.hazard_weight * (1.2 - b.confidence_score) - a.hazard_weight * (1.2 - a.confidence_score))
+              .slice(0, 6)
+              .map((u) => (
+                <button
+                  key={u.id}
+                  onClick={() => {
+                    setCalcCategory(u.category);
+                    setCalcDist(0.6);
+                    setCalcExcDepth(2.0);
+                    setCalcUtilDepth(u.nominal_depth_m);
+                    setCalcHorizUnc(
+                      Number(
+                        Math.min(
+                          1.5,
+                          u.uncertainty_envelope?.horizontal_uncertainty_m ??
+                            (u as any).horizontal_uncertainty_m ??
+                            0.85
+                        ).toFixed(2)
+                      )
+                    );
+                    setCalcConf(u.confidence_score);
+                    setActivePipeCode(u.utility_code);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    activePipeCode === u.utility_code
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {u.utility_code} ({u.category}) • {u.nominal_depth_m}m • {u.asce_quality_level}
+                </button>
+              ))}
+          </div>
+        )}
       </div>
 
       {/* Grid: Model Benchmark Table + Feature Importance + Live Calculator */}

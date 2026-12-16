@@ -70,16 +70,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
-
-      {/* Footer Info */}
-      <div className="p-4 border-t border-slate-200 bg-slate-50/70">
-        <div className="text-xs font-semibold text-slate-700">
-          RVCE Bengaluru
-        </div>
-        <div className="text-[11px] text-slate-500 mt-0.5">
-          Subsurface Digital Twin v2.4
-        </div>
-      </div>
     </aside>
   );
 };

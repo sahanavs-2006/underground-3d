@@ -38,14 +38,11 @@ export const Page9ResearchValidation: React.FC = () => {
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              9. Research Validation & Reproducible Experimental Suite
+              9. Research Validation & Experimental Suite
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-              Journal Publication Ready
-            </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Section 15: Quantitative evaluations, error reduction metrics, sensitivity curves, and peer-review reproducibility protocols.
+            Quantitative evaluations, error reduction metrics, and sensitivity analysis across Bengaluru utility models.
           </p>
         </div>
 
@@ -142,9 +139,6 @@ export const Page9ResearchValidation: React.FC = () => {
               </table>
             </div>
 
-            <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 leading-relaxed font-medium">
-              <strong>Journal Research Finding:</strong> {experimentsData.experiment_1.conclusion}
-            </div>
           </div>
         )}
 
@@ -195,9 +189,6 @@ export const Page9ResearchValidation: React.FC = () => {
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 leading-relaxed font-medium">
-              <strong>Journal Research Finding:</strong> {experimentsData.experiment_2.conclusion}
-            </div>
           </div>
         )}
 
@@ -299,9 +290,6 @@ export const Page9ResearchValidation: React.FC = () => {
               </table>
             </div>
 
-            <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 leading-relaxed font-medium">
-              <strong>Journal Research Finding:</strong> {experimentsData.experiment_4.verdict}
-            </div>
           </div>
         )}
 
@@ -364,9 +352,6 @@ export const Page9ResearchValidation: React.FC = () => {
               </table>
             </div>
 
-            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed font-medium">
-              <strong>Journal Research Finding:</strong> {experimentsData.experiment_5.sensitivity_takeaway}
-            </div>
           </div>
         )}
 
@@ -430,28 +415,6 @@ export const Page9ResearchValidation: React.FC = () => {
             </div>
           </div>
         )}
-      </div>
-
-      {/* Reproducibility & Research Attribution Footer */}
-      <div className="p-6 rounded-2xl bg-slate-900 text-white flex flex-col md:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-400 shrink-0">
-            <GraduationCap className="w-6 h-6" />
-          </div>
-          <div>
-            <h4 className="font-bold text-white text-sm">
-              RV College of Engineering • Department of Civil & Computer Science
-            </h4>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Target Publication: Journal of Computing in Civil Engineering / Automation in Construction
-            </p>
-          </div>
-        </div>
-
-        <div className="text-xs font-mono text-slate-400 text-right">
-          <div>Reproducibility Seed: 42 • Stratified K-Fold CV</div>
-          <div className="text-emerald-400">Deterministic Monte Carlo Verification</div>
-        </div>
       </div>
     </div>
   );

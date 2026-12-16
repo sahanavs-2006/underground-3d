@@ -26,6 +26,7 @@ BLR_LAT_MAX = 13.30
 # Fast built-in Bengaluru landmarks for instant offline/rate-limit-safe autocomplete
 BENGALURU_PLACES = [
     {"name": "RV College of Engineering (RVCE), Mysore Road", "lat": 12.9238, "lon": 77.4988},
+    {"name": "RR Nagar Gate (Rajarajeshwari Nagar Arch), Mysore Road", "lat": 12.9360, "lon": 77.5188},
     {"name": "Majestic / Kempegowda Bus Station", "lat": 12.9767, "lon": 77.5713},
     {"name": "MG Road Metro Station", "lat": 12.9756, "lon": 77.6066},
     {"name": "Cubbon Park / Vidhana Soudha", "lat": 12.9791, "lon": 77.5913},
@@ -96,6 +97,39 @@ def ensure_blr_dataset_loaded():
         store.load_csv(EXCAVATION_DATA_PATH)
 
 
+def get_blr_dashboard_summary() -> Dict[str, Any]:
+    ensure_blr_dataset_loaded()
+    if store.rows_loaded == 0:
+        return {}
+
+    cat_counts = {"water": 0, "drainage": 0, "electrical": 0, "gas": 0}
+    raw_u = store.utility
+    for val, cnt in zip(*np.unique(raw_u, return_counts=True)):
+        cat = _map_utility_to_3d_category(str(val))
+        cat_counts[cat] = cat_counts.get(cat, 0) + int(cnt)
+
+    # Measured segments (interpolated_2_manholes / one_manhole / measured) -> QL-B, inferred -> QL-D
+    is_measured = np.isin(store.depth_method, ["interpolated_2_manholes", "one_manhole", "measured"])
+    measured_cnt = int(np.sum(is_measured))
+    inferred_cnt = int(store.rows_loaded - measured_cnt)
+
+    return {
+        "total_utilities": int(store.rows_loaded),
+        "category_distribution": cat_counts,
+        "asce_ql_distribution": {
+            "QL-A": 0,
+            "QL-B": measured_cnt,
+            "QL-C": 0,
+            "QL-D": inferred_cnt,
+        },
+        "confidence_distribution": {
+            "High": measured_cnt,
+            "Medium": inferred_cnt,
+            "Low": 0,
+        },
+    }
+
+
 def _map_utility_to_3d_category(raw_util: str) -> str:
     u = str(raw_util).lower()
     if "water" in u:
@@ -107,6 +141,20 @@ def _map_utility_to_3d_category(raw_util: str) -> str:
     if "gas" in u:
         return "gas"
     return "drainage"
+
+
+def _asset_geometry(lon0: float, lat0: float, lon1: float, lat1: float) -> Dict[str, Any]:
+    x0, y0 = lonlat_to_xy(lon0, lat0)
+    x1, y1 = lonlat_to_xy(lon1, lat1)
+    if math.hypot(float(x1 - x0), float(y1 - y0)) < 0.4:
+        return {
+            "type": "Point",
+            "coordinates": [(lon0 + lon1) / 2, (lat0 + lat1) / 2],
+        }
+    return {
+        "type": "LineString",
+        "coordinates": [[lon0, lat0], [lon1, lat1]],
+    }
 
 
 def _category_meta(cat: str) -> Tuple[str, str, str, float]:
@@ -224,6 +272,47 @@ def geocode_bengaluru(q: str = Query(..., min_length=2)):
     return {"query": q, "results": results[:8]}
 
 
+@router.get("/reverse-geocode")
+def reverse_geocode_blr(
+    lat: float = Query(..., description="Latitude inside Bengaluru"),
+    lon: float = Query(..., description="Longitude inside Bengaluru"),
+):
+    """Resolve a clicked/dragged Bengaluru coordinate to a human-readable street/place name."""
+    best_place = min(
+        BENGALURU_PLACES,
+        key=lambda p: (p["lat"] - lat) ** 2 + (p["lon"] - lon) ** 2,
+    )
+    fallback_name = f"Near {best_place['name']}"
+
+    try:
+        url = (
+            f"https://nominatim.openstreetmap.org/reverse?format=jsonv2"
+            f"&lat={lat:.6f}&lon={lon:.6f}&zoom=17&addressdetails=1"
+        )
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "RVCE-Underground-Digital-Twin/2.0"}
+        )
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            addr = data.get("address", {})
+            parts = [
+                addr.get("road") or addr.get("amenity") or addr.get("building") or addr.get("neighbourhood"),
+                addr.get("suburb") or addr.get("city_district") or addr.get("town"),
+            ]
+            clean_parts = [p.strip() for p in parts if p and p.strip()]
+            if clean_parts:
+                return {"name": ", ".join(clean_parts), "lat": lat, "lon": lon}
+            disp = data.get("display_name", "")
+            if disp:
+                short_disp = ", ".join(s.strip() for s in disp.split(",")[:2] if s.strip())
+                if short_disp:
+                    return {"name": short_disp, "lat": lat, "lon": lon}
+    except Exception:
+        pass
+
+    return {"name": fallback_name, "lat": lat, "lon": lon}
+
+
 @router.get("/assets")
 def get_blr_assets(
     bbox: str = Query(..., description="minLon,minLat,maxLon,maxLat"),
@@ -268,10 +357,7 @@ def get_blr_assets(
     features = [
         {
             "type": "Feature",
-            "geometry": {
-                "type": "LineString",
-                "coordinates": [[float(x0), float(y0)], [float(x1), float(y1)]],
-            },
+            "geometry": _asset_geometry(float(x0), float(y0), float(x1), float(y1)),
             "properties": {
                 "id": int(aid),
                 "utility": str(u),
@@ -301,8 +387,8 @@ def get_blr_assets(
 @router.post("/route-utilities")
 def get_route_utilities(req: RouteUtilitiesRequest):
     """
-    Find all real Bengaluru underground pipelines along any From -> To route
-    and extract a true 1:1 metric-scale 60m 3D cutaway window for the 3D Digital Twin.
+    Find Bengaluru underground assets along a From -> To route and return their
+    map geometries and scaled 3D representations.
     """
     ensure_blr_dataset_loaded()
 
@@ -371,10 +457,7 @@ def get_route_utilities(req: RouteUtilitiesRequest):
     features_2d = [
         {
             "type": "Feature",
-            "geometry": {
-                "type": "LineString",
-                "coordinates": [[float(x0), float(y0)], [float(x1), float(y1)]],
-            },
+            "geometry": _asset_geometry(float(x0), float(y0), float(x1), float(y1)),
             "properties": {
                 "id": int(aid),
                 "utility": str(u),
@@ -419,16 +502,6 @@ def get_route_utilities(req: RouteUtilitiesRequest):
     # Sort sequentially along the route (From -> To) so same-utility segments chain continuously!
     order_seq = order_2d[np.argsort(hit_s[order_2d])]
     utilities_3d = []
-    prev_end_by_cat: Dict[str, Optional[Tuple[float, float, float]]] = {
-        "water": None, "drainage": None, "electrical": None, "gas": None
-    }
-    bridge_tol_m = 14.0
-
-    # Lateral lane offsets (m in 3D space) along the route normal so 4 utilities run cleanly side-by-side
-    lane_offsets = {"water": -1.5, "drainage": -0.4, "electrical": 0.7, "gas": 1.7} if iso_scale < 0.25 else {
-        "water": 0.0, "drainage": 0.0, "electrical": 0.0, "gas": 0.0
-    }
-
     for pos_i in order_seq:
         idx_val = int(hit_idx[pos_i])
         aid = int(store.ids[idx_val])
@@ -436,11 +509,10 @@ def get_route_utilities(req: RouteUtilitiesRequest):
         cat = _map_utility_to_3d_category(raw_u)
         cat_name, dept, mat, haz = _category_meta(cat)
 
-        # Skip zero-length point assets so they don't create jagged artificial stubs
+        # Keep short assets as point markers instead of dropping or stretching them.
         lon0, lat0 = float(store.lon0[idx_val]), float(store.lat0[idx_val])
         lon1, lat1 = float(store.lon1[idx_val]), float(store.lat1[idx_val])
-        if abs(lon1 - lon0) < 1e-7 and abs(lat1 - lat0) < 1e-7:
-            continue
+        is_point = _asset_geometry(lon0, lat0, lon1, lat1)["type"] == "Point"
 
         rx0 = (float(hit_p0_xy[pos_i, 0]) - cx) * iso_scale
         ry0 = -(float(hit_p0_xy[pos_i, 1]) - cy) * iso_scale
@@ -464,30 +536,14 @@ def get_route_utilities(req: RouteUtilitiesRequest):
             rx0, rx1 = rx1, rx0
             ry0, ry1 = ry1, ry0
 
-        # Apply perpendicular lane offset using the smooth ROUTE normal (-ty, tx)
-        lane = lane_offsets.get(cat, 0.0)
-        if lane != 0.0:
-            nx, ny = -ty, tx
-            rx0 += nx * lane
-            ry0 += ny * lane
-            rx1 += nx * lane
-            ry1 += ny * lane
-
         d_mu = max(0.35, float(store.depth_mu[idx_val]))
         z0 = -d_mu
         z1 = -d_mu
 
-        # Bridge/connect to the previous segment of the same utility category for smooth continuation
-        prev_pt = prev_end_by_cat[cat]
-        if prev_pt is not None:
-            px, py, pz = prev_pt
-            if math.hypot(rx0 - px, ry0 - py) < bridge_tol_m:
-                rx0, ry0, z0 = px, py, pz
-
-        if math.hypot(rx1 - rx0, ry1 - ry0) < 0.4:
-            continue
-
-        prev_end_by_cat[cat] = (rx1, ry1, z1)
+        if is_point:
+            rx0 = rx1 = 0.5 * (rx0 + rx1)
+            ry0 = ry1 = 0.5 * (ry0 + ry1)
+            z0 = z1 = -d_mu
 
         d_sig = float(store.depth_sigma[idx_val])
         h_sig = float(store.h_sigma[idx_val])
@@ -504,7 +560,7 @@ def get_route_utilities(req: RouteUtilitiesRequest):
                 "category_name": cat_name,
                 "source_department": dept,
                 "corridor_id": "blr-custom-route",
-                "geometry_type": "LineString",
+                "geometry_type": "Point" if is_point else "LineString",
                 "coordinates": [[lat0, lon0], [lat1, lon1]],
                 "path_3d": [
                     {"x": round(rx0, 3), "y": round(ry0, 3), "z": round(z0, 3)},

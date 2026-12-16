@@ -13,11 +13,14 @@ import {
   HelpCircle,
   Building
 } from 'lucide-react';
-import { UtilityRecord, CorridorItem } from '../../types/infrastructure';
+import { UtilityRecord, CorridorItem, SimulationResponse } from '../../types/infrastructure';
 
 interface Page8DecisionSupportProps {
   corridor: CorridorItem | null;
   utilities: UtilityRecord[];
+  simulationResult: SimulationResponse | null;
+  trenchPurpose: string;
+  activeRouteLabel: string;
   onNavigateToTwin: () => void;
   onNavigateToValidation: () => void;
 }
@@ -25,70 +28,127 @@ interface Page8DecisionSupportProps {
 export const Page8DecisionSupport: React.FC<Page8DecisionSupportProps> = ({
   corridor,
   utilities,
+  simulationResult,
+  trenchPurpose,
+  activeRouteLabel,
   onNavigateToTwin,
   onNavigateToValidation,
 }) => {
   const [downloadSuccess, setDownloadSuccess] = useState(false);
 
-  // Concrete Actionable Engineering Directives based on loaded corridor data
-  const directives = [
-    {
-      id: 'DIR-01',
-      code: 'DIRECTIVE-POTH-01',
-      priority: 'IMMEDIATE',
-      title: 'Mandatory Non-Destructive Air-Vacuum Potholing (QL-A)',
-      targetUtility: 'BESCOM E-312 (11kV Distribution Feeder)',
-      location: 'Mysore Road South Carriage Way Edge (Ch. 0+012)',
-      description:
-        'Because BESCOM E-312 exhibits low confidence (58%) and ±1.10m horizontal dispersion, mechanical backhoe excavators are legally prohibited within 2.0m of this alignment. Contractor must deploy air-vacuum excavation to visually expose cable datum before digging.',
-      standardRef: 'ASCE 38-22 Clause 4.5 & CEA Safety Regulations'
-    },
-    {
-      id: 'DIR-02',
-      code: 'DIRECTIVE-GAS-02',
-      priority: 'HIGH',
-      title: 'Gas Pipeline Electro-Magnetic Tracer Wire Verification',
-      targetUtility: 'GAIL Gas G-104 (125mm MDPE PE100)',
-      location: 'Mysore Road Utility Duct Berm (Ch. 0+008 to Ch. 0+025)',
-      description:
-        'MDPE polyethylene gas pipelines are non-conductive. Contractor must energize the copper tracer wire at nearest isolation valve or use ground-penetrating radar to pinpoint alignment before any asphalt saw-cutting.',
-      standardRef: 'PNGRB T4S Regulations & OISD-GDN-178'
-    },
-    {
-      id: 'DIR-03',
-      code: 'DIRECTIVE-WATER-03',
-      priority: 'MEDIUM',
-      title: 'Deep Water Trunk Line Cavitation Clearance',
-      targetUtility: 'BWSSB W-201 (450mm Ductile Iron Main)',
-      location: 'Mysore Road Footpath Alignment (Depth: 1.82m)',
-      description:
-        'Verify valve chamber pressure seals. If trench depth exceeds 1.50m, ensure trench shoring / trench boxes are installed to prevent lateral soil collapse into high-pressure water main zone.',
-      standardRef: 'CPHEEO Water Supply Manual & IRC:98-2011'
-    },
-    {
-      id: 'DIR-04',
-      code: 'DIRECTIVE-BOUNDARY-04',
-      priority: 'RECOMMENDED',
-      title: 'Recommended Excavation Boundary Shift (Optimization)',
-      targetUtility: 'Cross-Corridor Utility Cluster',
-      location: 'Station Chainage 0+000 to 0+015',
-      description:
-        'Shifting the planned trench boundary 1.2 meters North reduces cumulative conflict risk score from 78.4 to 22.1, clearing both the 11kV power feeder and the gas distribution corridor without compromising project utility connection.',
-      standardRef: 'RVCE Digital Twin Spatial Optimization Algorithm'
+  // Dynamically generate actionable directives from Page 6 Excavation Simulator + Page 7 AI Risk + live route utilities
+  const buildLiveDirectives = () => {
+    const list: Array<{
+      id: string;
+      code: string;
+      priority: string;
+      title: string;
+      targetUtility: string;
+      location: string;
+      description: string;
+      standardRef: string;
+    }> = [];
+
+    if (simulationResult && simulationResult.conflicts.length > 0) {
+      simulationResult.conflicts.slice(0, 4).forEach((c, idx) => {
+        const score = c.ai_risk_assessment?.risk_score ?? Math.round(c.conflict_probability * 100);
+        const priority =
+          c.severity_level === 'CRITICAL'
+            ? 'IMMEDIATE'
+            : c.severity_level === 'HIGH'
+            ? 'HIGH'
+            : c.severity_level === 'MEDIUM'
+            ? 'MEDIUM'
+            : 'RECOMMENDED';
+        const stdRef =
+          c.category === 'electrical'
+            ? 'ASCE 38-22 Clause 4.5 & CEA Safety Regulations'
+            : c.category === 'gas'
+            ? 'PNGRB T4S Regulations & OISD-GDN-178'
+            : c.category === 'water'
+            ? 'CPHEEO Water Supply Manual & IRC:98-2011'
+            : 'BBMP SWD / BWSSB Sewerage Clearance Code';
+
+        list.push({
+          id: `DIR-SIM-${idx + 1}`,
+          code: `DIRECTIVE-${c.category.toUpperCase()}-0${idx + 1}`,
+          priority,
+          title:
+            priority === 'IMMEDIATE' || priority === 'HIGH'
+              ? `Mandatory QL-A Vacuum Potholing & Protection (${c.category_name})`
+              : `Clearance Verification & Trench Shoring (${c.category_name})`,
+          targetUtility: `${c.utility_code} (Depth: ${c.nominal_depth_m}m • ${c.asce_quality_level} • AI Risk: ${score}/100)`,
+          location: `${activeRouteLabel} — ${c.nominal_distance_m}m from "${trenchPurpose}" trench`,
+          description: `${c.justification} ${c.recommended_action}`,
+          standardRef: stdRef
+        });
+      });
     }
-  ];
+
+    // Supplement up to 4 directives from the highest-hazard / lowest-confidence live route utilities
+    if (list.length < 4) {
+      const existingCodes = new Set(list.map((d) => d.targetUtility.split(' ')[0]));
+      const ranked = [...utilities]
+        .filter((u) => !existingCodes.has(u.utility_code))
+        .sort((a, b) => b.hazard_weight * (1.2 - b.confidence_score) - a.hazard_weight * (1.2 - a.confidence_score));
+
+      ranked.slice(0, 4 - list.length).forEach((u, idx) => {
+        const num = list.length + idx + 1;
+        const priority =
+          u.category === 'gas' || u.category === 'electrical'
+            ? num === 1
+              ? 'IMMEDIATE'
+              : 'HIGH'
+            : num <= 3
+            ? 'MEDIUM'
+            : 'RECOMMENDED';
+        const stdRef =
+          u.category === 'electrical'
+            ? 'ASCE 38-22 Clause 4.5 & CEA Safety Regulations'
+            : u.category === 'gas'
+            ? 'PNGRB T4S Regulations & OISD-GDN-178'
+            : 'CPHEEO / BWSSB Utility Protection Standard';
+
+        list.push({
+          id: `DIR-LIVE-${num}`,
+          code: `DIRECTIVE-${u.category.toUpperCase()}-0${num}`,
+          priority,
+          title:
+            u.asce_quality_level === 'QL-D' || u.asce_quality_level === 'QL-C'
+              ? `Pre-Excavation ${u.asce_quality_level} Verification & GPR Locating`
+              : `Safe Clearance & Shoring Protocol (${u.category})`,
+          targetUtility: `${u.utility_code} (${u.material}, Ø${u.diameter_mm}mm, Depth: ${u.nominal_depth_m}m, Conf: ${Math.round(u.confidence_score * 100)}%)`,
+          location: `${activeRouteLabel} (${u.nearest_road || 'Bengaluru Corridor'})`,
+          description: `Confidence is ${Math.round(u.confidence_score * 100)}% (${u.asce_quality_level}, ±${u.uncertainty_envelope?.horizontal_uncertainty_m ?? 1.0}m horizontal). Perform surface geophysical tracing / hand trial pit before mechanical excavation within 2.0m.`,
+          standardRef: stdRef
+        });
+      });
+    }
+
+    return list;
+  };
+
+  const directives = buildLiveDirectives();
 
   const handleDownloadReport = () => {
     const reportData = {
       project: 'Uncertainty-Aware 3D Urban Underground Infrastructure Digital Twin',
       institution: 'RV College of Engineering, Bengaluru',
-      corridor: corridor?.name || 'RVCE Mysore Road Corridor',
-      ward: `${corridor?.ward_no} - ${corridor?.ward_name}`,
-      coordinates: `${corridor?.center_lat}°N, ${corridor?.center_lon}°E`,
+      active_route: activeRouteLabel,
+      corridor: corridor?.name || activeRouteLabel,
       generated_at: new Date().toISOString(),
       asce_compliance: 'ASCE 38-22 Standard Guideline for Subsurface Utility Engineering',
       irc_guidelines: 'IRC:98-2011 Accommodation of Utilities on Urban Roads',
       evaluated_utilities_count: utilities.length,
+      excavation_simulation: simulationResult
+        ? {
+            trench_purpose: trenchPurpose,
+            parameters: simulationResult.excavation_parameters,
+            overall_risk_score: simulationResult.overall_risk_score,
+            overall_risk_class: simulationResult.overall_risk_class,
+            critical_conflicts_count: simulationResult.critical_conflicts_count
+          }
+        : null,
       engineering_directives: directives,
       disclaimer:
         'This document is a research decision-support report generated by RV College of Engineering. It does not supersede statutory municipal permits, BWSSB/BESCOM physical utility locators, or certified field surveys.'
@@ -107,7 +167,7 @@ export const Page8DecisionSupport: React.FC<Page8DecisionSupportProps> = ({
   };
 
   return (
-    <div className="p-8 max-w-[1720px] mx-auto space-y-8 bg-[#f8fafc] text-slate-800 min-h-[calc(100vh-68px)]">
+    <div className="p-8 max-w-[1720px] mx-auto space-y-8 bg-[#f8fafc] text-slate-800 min-h-[calc(100vh-96px)]">
       {/* Title Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
@@ -120,7 +180,7 @@ export const Page8DecisionSupport: React.FC<Page8DecisionSupportProps> = ({
             </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Section 13: Actionable engineering instructions, mandatory potholing locations, and downloadable research validation reports.
+            Actionable engineering instructions, mandatory potholing locations, and downloadable validation reports.
           </p>
         </div>
 
@@ -153,11 +213,32 @@ export const Page8DecisionSupport: React.FC<Page8DecisionSupportProps> = ({
       <div className="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300/80 text-amber-950 space-y-2">
         <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wider text-amber-900">
           <AlertTriangle className="w-4 h-4 text-amber-600" />
-          <span>Mandatory Research Prototype Disclaimer (Section 13)</span>
+          <span>Engineering Prototype Disclaimer</span>
         </div>
         <p className="text-xs leading-relaxed text-amber-900/90 font-medium">
           <strong>Notice to Municipal & Project Engineers:</strong> This software is an advanced academic research decision-support prototype developed at RV College of Engineering, Bengaluru. It provides probabilistic spatial guidance based on integrated records and geophysical models. It does not replace or eliminate mandatory statutory one-call utility notifications, BBMP right-of-way permissions, on-site electromagnetic line tracing, or non-destructive trial pits before mechanical excavation.
         </p>
+      </div>
+
+      {/* Connected Workflow Status Banner */}
+      <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="text-xs font-bold uppercase tracking-wider text-blue-700">
+            Integrated Pipeline: 2D Route ({utilities.length} pipes) → Excavation Simulator → AI Risk → Directives
+          </div>
+          <p className="text-xs text-slate-600">
+            {simulationResult
+              ? `Showing directives for "${trenchPurpose}" along ${activeRouteLabel} — Overall AI Risk: ${simulationResult.overall_risk_score}/100 (${simulationResult.overall_risk_class}), ${simulationResult.critical_conflicts_count} critical/high conflicts.`
+              : `Showing live route directives for ${activeRouteLabel}. Run the 3D Excavation Simulator (Page 6) to tailor directives to a specific trench footprint.`}
+          </p>
+        </div>
+        <button
+          onClick={onNavigateToTwin}
+          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 shrink-0 transition-colors"
+        >
+          <span>Inspect in 3D Twin</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       {/* Engineering Directives Cards */}

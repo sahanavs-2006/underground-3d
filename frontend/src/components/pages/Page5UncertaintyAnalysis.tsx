@@ -58,7 +58,7 @@ export const Page5UncertaintyAnalysis: React.FC<Page5UncertaintyAnalysisProps> =
             </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Section 7 Core Research Contribution: Multi-factor statistical confidence classification and 3D Gaussian error propagation.
+            Multi-factor statistical confidence classification and 3D Gaussian error propagation.
           </p>
         </div>
 

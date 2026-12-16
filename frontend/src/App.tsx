@@ -15,7 +15,8 @@ import {
   CorridorItem,
   DatasetItem,
   UtilityRecord,
-  DashboardStats
+  DashboardStats,
+  SimulationResponse
 } from './types/infrastructure';
 import {
   fetchCorridors,
@@ -28,20 +29,86 @@ export const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [corridors, setCorridors] = useState<CorridorItem[]>([]);
   const [selectedCorridorId, setSelectedCorridorId] = useState<string>('blr-corridor-rvce');
-  const [includeDemoData, setIncludeDemoData] = useState<boolean>(true);
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [datasets, setDatasets] = useState<DatasetItem[]>([]);
   const [utilities, setUtilities] = useState<UtilityRecord[]>([]);
   const [selectedUtility, setSelectedUtility] = useState<UtilityRecord | null>(null);
-  const [customRouteLabel, setCustomRouteLabel] = useState<string | null>(null);
+  const [customRouteLabel, setCustomRouteLabel] = useState<string>('RV College of Engineering (RVCE) → RR Nagar Gate (Rajarajeshwari Nagar Arch)');
   const [routeMapState, setRouteMapState] = useState<RouteMapState>(DEFAULT_ROUTE_MAP_STATE);
+  const [latestSimulation, setLatestSimulation] = useState<SimulationResponse | null>(null);
+  const [latestTrenchPurpose, setLatestTrenchPurpose] = useState<string>('Mysore Road Metro Pier Excavation');
 
   const [loading, setLoading] = useState<boolean>(true);
 
-  // Initial Data Fetch
+  // Initial Data Fetch (present live Bengaluru GIS route + metadata)
   useEffect(() => {
-    Promise.all([fetchCorridors(), fetchDatasets(), fetchDashboardStats()])
+    const loadPresentRoute = async () => {
+      const from = DEFAULT_ROUTE_MAP_STATE.fromPlace!;
+      const to = DEFAULT_ROUTE_MAP_STATE.toPlace!;
+      let routeCoords: Array<[number, number]> = [
+        [from.lon, from.lat],
+        [to.lon, to.lat]
+      ];
+      try {
+        const osrmRes = await fetch(
+          `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`
+        );
+        if (osrmRes.ok) {
+          const osrmData = await osrmRes.json();
+          const coords = osrmData?.routes?.[0]?.geometry?.coordinates;
+          if (Array.isArray(coords) && coords.length >= 2) {
+            routeCoords = coords;
+          }
+        }
+      } catch {
+        // Fallback to direct coordinates when offline
+      }
+
+      try {
+        const res = await fetch('/api/blr/route-utilities', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            route: routeCoords,
+            corridor_half_width_m: 45,
+            from_label: from.name,
+            to_label: to.name
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const winKm = data.window_center ? ` • Median Asset @ ${(data.window_center.s_m / 1000).toFixed(2)} km` : '';
+          const label = `${from.name} → ${to.name}${winKm}`;
+          const utils: UtilityRecord[] = data.utilities_3d || [];
+          setUtilities(utils);
+          setSelectedUtility(utils.length > 0 ? utils[0] : null);
+          setCustomRouteLabel(label);
+          setRouteMapState((prev) => ({
+            ...prev,
+            routeResult: {
+              route_length_m: data.route_length_m,
+              total_pipes_found: data.total_pipes_found,
+              counts: data.counts,
+              utilities_3d: utils,
+              label,
+              routeCoords,
+              geojson: data.geojson,
+              window_center: data.window_center
+            }
+          }));
+          return;
+        }
+      } catch {
+        // Fall through to non-demo DB fallback
+      }
+
+      const fallbackUtils = await fetchUtilities('blr-corridor-rvce', false).catch(() => []);
+      setUtilities(fallbackUtils);
+      setSelectedUtility(fallbackUtils.length > 0 ? fallbackUtils[0] : null);
+    };
+
+    Promise.all([fetchCorridors(), fetchDatasets(), fetchDashboardStats(), loadPresentRoute()])
       .then(([corrs, dsets, st]) => {
         setCorridors(corrs);
         setDatasets(dsets);
@@ -54,21 +121,6 @@ export const App: React.FC = () => {
       .catch((err) => console.error('Initial load failed:', err))
       .finally(() => setLoading(false));
   }, []);
-
-  // Fetch utilities whenever corridor or demo toggle changes
-  useEffect(() => {
-    if (!selectedCorridorId) return;
-    fetchUtilities(selectedCorridorId, includeDemoData)
-      .then((utils) => {
-        setUtilities(utils);
-        if (utils.length > 0) {
-          setSelectedUtility(utils[0]);
-        } else {
-          setSelectedUtility(null);
-        }
-      })
-      .catch((err) => console.error('Utilities fetch failed:', err));
-  }, [selectedCorridorId, includeDemoData]);
 
   const handleRefreshDatasets = () => {
     fetchDatasets().then(setDatasets).catch(console.error);
@@ -93,14 +145,8 @@ export const App: React.FC = () => {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans antialiased">
       {/* Top Application Header */}
       <Header
-        corridors={corridors}
-        selectedCorridorId={selectedCorridorId}
-        onSelectCorridor={(id) => {
-          setCustomRouteLabel(null);
-          setSelectedCorridorId(id);
-        }}
-        includeDemoData={includeDemoData}
-        onToggleDemoData={setIncludeDemoData}
+        activeRouteLabel={customRouteLabel}
+        utilityCount={utilities.length}
         currentPage={currentPage}
         onSelectPage={setCurrentPage}
       />
@@ -123,6 +169,8 @@ export const App: React.FC = () => {
               stats={stats}
               corridors={corridors}
               selectedCorridorId={selectedCorridorId}
+              utilities={utilities}
+              activeRouteLabel={customRouteLabel}
               onNavigate={setCurrentPage}
             />
           )}
@@ -135,6 +183,7 @@ export const App: React.FC = () => {
                 setUtilities(routeUtils);
                 setSelectedUtility(routeUtils.length > 0 ? routeUtils[0] : null);
                 setCustomRouteLabel(routeLabel);
+                setLatestSimulation(null);
                 setCurrentPage(4);
               }}
             />
@@ -172,7 +221,12 @@ export const App: React.FC = () => {
             <Page6ExcavationSimulator
               utilities={utilities}
               selectedCorridorId={selectedCorridorId}
-              selectedCorridorName={activeCorridor?.name || 'RVCE Mysore Road Corridor'}
+              selectedCorridorName={customRouteLabel || activeCorridor?.name || 'RVCE Mysore Road Corridor'}
+              simulationResult={latestSimulation}
+              onSimulationComplete={(res, purpose) => {
+                setLatestSimulation(res);
+                setLatestTrenchPurpose(purpose);
+              }}
               onNavigateToRisk={() => setCurrentPage(7)}
               onNavigateToRecommendations={() => setCurrentPage(8)}
             />
@@ -180,6 +234,10 @@ export const App: React.FC = () => {
 
           {currentPage === 7 && (
             <Page7AIRiskPrediction
+              simulationResult={latestSimulation}
+              trenchPurpose={latestTrenchPurpose}
+              utilities={utilities}
+              activeRouteLabel={customRouteLabel}
               onNavigateToRecommendations={() => setCurrentPage(8)}
               onNavigateToExperiments={() => setCurrentPage(9)}
             />
@@ -189,6 +247,9 @@ export const App: React.FC = () => {
             <Page8DecisionSupport
               corridor={activeCorridor}
               utilities={utilities}
+              simulationResult={latestSimulation}
+              trenchPurpose={latestTrenchPurpose}
+              activeRouteLabel={customRouteLabel}
               onNavigateToTwin={() => setCurrentPage(4)}
               onNavigateToValidation={() => setCurrentPage(9)}
             />

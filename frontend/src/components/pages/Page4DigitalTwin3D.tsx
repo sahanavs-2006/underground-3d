@@ -61,22 +61,22 @@ export const Page4DigitalTwin3D: React.FC<Page4DigitalTwin3DProps> = ({
   const gasCount = utilities.filter(u => u.category === 'gas').length;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-68px)] w-full bg-[#070d1e] text-slate-100 overflow-hidden select-none">
+    <div className="flex flex-col h-[calc(100dvh-96px)] min-h-[420px] w-full bg-[#070d1e] text-slate-100 overflow-hidden select-none">
       {/* Sub-Header Control Bar */}
-      <div className="h-12 bg-[#0a142c] border-b border-slate-800 px-6 flex items-center justify-between shrink-0 z-20">
-        <div className="flex items-center gap-3">
+      <div className="min-h-12 bg-[#0a142c] border-b border-slate-800 px-3 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 z-20">
+        <div className="flex min-w-0 items-center gap-2 lg:gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-white">
             <Box className="w-4 h-4 text-blue-400" />
             <span>3D Subsurface Digital Twin:</span>
-            <span className="text-blue-400 font-bold">{selectedCorridorName}</span>
+            <span className="text-blue-400 font-bold truncate max-w-[28vw]">{selectedCorridorName}</span>
           </div>
           <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/30">
-            WebGL 3D Active • PBR Lighting
+            WebGL 3D Active • Pipe widths enhanced for visibility
           </span>
         </div>
 
         {/* Camera View Presets & Quick Mode Toggles */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Preset Buttons */}
           <div className="flex items-center bg-slate-900/90 rounded-lg p-0.5 border border-slate-800 text-[11px]">
             <button
@@ -121,19 +121,6 @@ export const Page4DigitalTwin3D: React.FC<Page4DigitalTwin3DProps> = ({
             </button>
           </div>
 
-          {/* X-Ray Transparency Toggle */}
-          <button
-            onClick={() => setXrayMode(!xrayMode)}
-            className={`text-xs px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-all border ${xrayMode
-                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-sm'
-                : 'bg-slate-800 text-slate-300 hover:text-white border-slate-700'
-              }`}
-            title="Toggle Transparent Ground Strata (X-Ray Mode)"
-          >
-            <Scan className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="font-semibold">X-Ray Strata</span>
-          </button>
-
           {/* Quick navigation */}
           <button
             onClick={onNavigateToUncertainty}
@@ -171,7 +158,7 @@ export const Page4DigitalTwin3D: React.FC<Page4DigitalTwin3DProps> = ({
         />
 
         {/* Floating Left: Layer Visibility & Depth Cutoff Controls */}
-        <div className="absolute top-5 left-5 w-64 bg-[#0a142c]/95 backdrop-blur-md border border-slate-800 rounded-2xl p-4 shadow-2xl z-10 space-y-3">
+        <div className="absolute top-auto bottom-3 left-3 w-[calc((100%-3rem)/2)] max-w-52 min-w-0 bg-[#0a142c]/75 backdrop-blur-sm border border-slate-800 rounded-2xl p-3 lg:top-5 lg:bottom-auto lg:left-5 lg:p-4 shadow-2xl z-10 space-y-3 max-h-[42%] lg:max-h-[calc(100%-6rem)] overflow-y-auto">
           <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-xs font-bold text-white uppercase tracking-wider">
             <span className="flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-blue-400" />
@@ -285,7 +272,7 @@ export const Page4DigitalTwin3D: React.FC<Page4DigitalTwin3DProps> = ({
 
         {/* Floating Right: Selected Utility Inspector Panel */}
         {activeUtil && (
-          <div className="absolute top-5 right-5 w-80 bg-[#0a142c]/95 backdrop-blur-md border border-slate-800 rounded-2xl p-5 shadow-2xl z-10 space-y-4 max-h-[calc(100%-40px)] overflow-y-auto">
+          <div className="absolute top-auto bottom-3 right-3 w-[calc((100%-3rem)/2)] max-w-60 min-w-0 bg-[#0a142c]/75 backdrop-blur-sm border border-slate-800 rounded-2xl p-3 lg:top-5 lg:bottom-auto lg:right-5 lg:p-5 shadow-2xl z-10 space-y-3 lg:space-y-4 max-h-[42%] lg:max-h-[calc(100%-6rem)] overflow-y-auto">
             <div className="flex items-start justify-between pb-3 border-b border-slate-800">
               <div>
                 <div className="flex items-center gap-2">
@@ -387,7 +374,7 @@ export const Page4DigitalTwin3D: React.FC<Page4DigitalTwin3DProps> = ({
         )}
 
         {/* Floating Bottom Center: 3D Interaction Hints & Geological Key */}
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-3 bg-[#0a142c]/90 backdrop-blur-md px-4 py-2 rounded-2xl border border-slate-800 text-[11px] text-slate-300 shadow-xl z-10">
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 hidden xl:flex items-center gap-3 bg-[#0a142c]/90 backdrop-blur-md px-4 py-2 rounded-2xl border border-slate-800 text-[11px] text-slate-300 shadow-xl z-10">
           <div className="flex items-center gap-1.5 text-slate-400 border-r border-slate-800 pr-3">
             <Compass className="w-3.5 h-3.5 text-blue-400" />
             <span><strong className="text-white">Left-click:</strong> Orbit</span>
