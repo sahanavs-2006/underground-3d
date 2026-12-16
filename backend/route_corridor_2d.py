@@ -1,5 +1,7 @@
 import os
 import sys
+import gzip
+import shutil
 import math
 import json
 import importlib.util
@@ -92,7 +94,14 @@ lonlat_to_xy = _geom_mod.lonlat_to_xy
 
 
 def ensure_blr_dataset_loaded():
-    if os.path.exists(EXCAVATION_DATA_PATH) and store.rows_loaded == 0:
+    if store.rows_loaded > 0:
+        return
+    gz_path = EXCAVATION_DATA_PATH + ".gz"
+    if not os.path.exists(EXCAVATION_DATA_PATH) and os.path.exists(gz_path):
+        logger.info(f"Extracting compressed Bengaluru dataset from {gz_path}")
+        with gzip.open(gz_path, "rb") as f_in, open(EXCAVATION_DATA_PATH, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
+    if os.path.exists(EXCAVATION_DATA_PATH):
         logger.info(f"Loading Bengaluru 251k utility assets from {EXCAVATION_DATA_PATH}")
         store.load_csv(EXCAVATION_DATA_PATH)
 
@@ -335,6 +344,9 @@ def get_blr_assets(
     if min_lon >= max_lon or min_lat >= max_lat:
         return {"type": "FeatureCollection", "features": [], "total_matching": 0}
 
+    if store.rows_loaded == 0:
+        return {"type": "FeatureCollection", "features": [], "total_matching": 0}
+
     utility_list = [u.strip() for u in utility.split(",") if u.strip()]
     spatial_mask = (
         (store.bbox_lon_max >= min_lon)
@@ -400,6 +412,16 @@ def get_route_utilities(req: RouteUtilitiesRequest):
     seg_lens = np.sqrt(diffs[:, 0] ** 2 + diffs[:, 1] ** 2)
     cum_route_s = np.concatenate(([0.0], np.cumsum(seg_lens)))
     route_length_m = float(cum_route_s[-1])
+
+    if store.rows_loaded == 0:
+        return {
+            "route_length_m": round(route_length_m, 1),
+            "total_pipes_found": 0,
+            "counts": {"water": 0, "drainage": 0, "electrical": 0, "gas": 0},
+            "window_center": None,
+            "geojson": {"type": "FeatureCollection", "features": []},
+            "utilities_3d": [],
+        }
 
     margin_deg = 0.004
     min_lon, max_lon = float(np.min(route_lons) - margin_deg), float(np.max(route_lons) + margin_deg)
